@@ -45,6 +45,20 @@ chmod +x scripts/*.sh
 
 Open [http://127.0.0.1:8787](http://127.0.0.1:8787). The first visit is the onboarding wizard: create an admin password, optionally create a Family Viewer account, and leave demo cameras on if you want to click around immediately.
 
+On macOS, including Intel Macs still on 10.15 Catalina, install the optional Arlo bridge with the wheel-based helper after the virtualenv exists:
+
+```bash
+./scripts/install-arlo-mac.sh
+```
+
+That is the same as this one-line copy-paste command:
+
+```bash
+.venv/bin/python -m pip install --only-binary=cryptography,curl_cffi,pycryptodome "pyaarlo==0.8.0.27" "cryptography==48.0.1"
+```
+
+`requirements.txt` asks for `cryptography>=43.0.0`. The Mac helper pins `cryptography==48.0.1` so pip can keep a prebuilt wheel instead of compiling a newer source package. You can also start with `./scripts/start-mac.sh --with-arlo`. Linux installs stay on `requirements-arlo.txt`.
+
 To keep a Mac running 24/7:
 
 ```bash
@@ -104,19 +118,27 @@ Recommended Friend-account setup:
 
 1. Create a free secondary Arlo account (a spare email is enough).
 2. In the official Arlo app, invite that account as a **Friend** and grant camera access.
-3. Turn on 2FA for the Friend account. Email codes or a TOTP authenticator secret both work.
-4. Install the optional bridge:
+3. Turn on 2FA for the Friend account. Use email or SMS codes. This pyaarlo path asks you to type the code in OpenWatch.
+4. Install the optional bridge. On a Mac:
 
    ```bash
-   .venv/bin/pip install pyaarlo
+   ./scripts/install-arlo-mac.sh
    ```
 
-5. In OpenWatch, open **Cameras → Add Arlo**, enter the Friend account, and complete the 2FA prompt.
+   One-line copy-paste equivalent:
+
+   ```bash
+   .venv/bin/python -m pip install --only-binary=cryptography,curl_cffi,pycryptodome "pyaarlo==0.8.0.27" "cryptography==48.0.1"
+   ```
+
+   On Linux: `.venv/bin/python -m pip install -r requirements-arlo.txt`
+
+5. Restart OpenWatch, sign in as admin, open **Cameras → Arlo login**, enter the Friend account, and complete the email or SMS 2FA prompt.
 
 Camera notes:
 
-- **VMC4070 / Arlo Pro 6** is battery powered. Live view is on-demand so the camera is not streaming all day. Battery and signal badges come from the Arlo session when the bridge is connected.
-- **VMC3083** is the wired pan/tilt model. Use the on-screen D-pad on Live view to pan and tilt. Motion events can still record clips.
+- **VMC4070 / Arlo Pro 6** is battery powered. Live view is on-demand so the camera is not streaming all day. Battery and signal badges come from the Arlo session when the bridge is connected. pyaarlo 0.8.0.27 lists this model.
+- **VMC3083** is the wired pan/tilt model. Demo cameras still show the on-screen D-pad. pyaarlo 0.8.0.27 does not list this model and has no pan/tilt API, so a real VMC3083 cannot be moved from OpenWatch through Arlo login today.
 
 If `pyaarlo` is not installed, the rest of OpenWatch still runs. The Arlo wizard shows a clear install message instead of crashing.
 

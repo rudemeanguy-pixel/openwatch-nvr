@@ -1,2 +1,5 @@
 # Pinned Arlo bridge. Unofficial library; not verified against real cameras in this repo.
+# Linux can install this file directly. On macOS, especially Catalina, use
+# scripts/install-arlo-mac.sh so pip prefers wheels and keeps cryptography==48.0.1
+# (requirements.txt only requires cryptography>=43.0.0).
 pyaarlo==0.8.0.27

@@ -52,10 +52,13 @@ def test_wrong_password_is_not_retried(adapter: ArloAdapter) -> None:
     result = asyncio.run(adapter.connect({"username": "friend@example.com", "password": "nope"}))
     assert result.ok is False
     assert "password" in result.message.lower()
-    again = asyncio.run(adapter.connect({"username": "friend@example.com", "password": "friend-pass"}))
-    assert again.ok is False
-    assert "will not retry" in again.message.lower()
+    assert "will not retry" in result.message.lower()
+    # OpenWatch itself must not spawn a second login after a rejected password.
     assert len(FakePyArlo.instances) == 1
+    # Fixture backoff is 0, so a later explicit Cameras-page retry is allowed.
+    again = asyncio.run(adapter.connect({"username": "friend@example.com", "password": "friend-pass"}))
+    assert again.needs_2fa, again.message
+    assert len(FakePyArlo.instances) == 2
 
 
 def test_2fa_reuses_same_login(adapter: ArloAdapter) -> None:
@@ -76,7 +79,15 @@ def test_wrong_or_expired_code(adapter: ArloAdapter) -> None:
     assert started.needs_2fa
     failed = asyncio.run(adapter.submit_2fa("000000"))
     assert failed.ok is False
+    assert failed.needs_2fa is False
+    assert "2FA" in failed.message or "2fa" in failed.message.lower()
+    assert "password" not in failed.message.lower()
+    assert adapter._password_rejected is False
     assert len(FakePyArlo.instances) == 1
+    retry = asyncio.run(adapter.connect({"username": "friend@example.com", "password": "friend-pass"}))
+    assert retry.needs_2fa, retry.message
+    finished = asyncio.run(adapter.submit_2fa("123456"))
+    assert finished.ok, finished.message
 
 
 def test_second_connect_does_not_start_another_login_while_waiting(adapter: ArloAdapter) -> None:
@@ -147,3 +158,75 @@ def test_ptz_reports_unsupported(adapter: ArloAdapter) -> None:
     camera = {"name": "Barn", "config": {"external_id": "PTZ1"}, "ptz_capable": True}
     with pytest.raises(RuntimeError, match="pan/tilt"):
         asyncio.run(adapter.ptz(camera, "left"))
+
+
+def test_password_rejection_honours_backoff(adapter: ArloAdapter, monkeypatch) -> None:
+    monkeypatch.setattr(arlo_mod, "LOGIN_BACKOFF_S", 8)
+    result = asyncio.run(adapter.connect({"username": "friend@example.com", "password": "nope"}))
+    assert result.ok is False
+    blocked = asyncio.run(adapter.connect({"username": "friend@example.com", "password": "friend-pass"}))
+    assert blocked.ok is False
+    assert "will not retry" in blocked.message.lower() or "wait" in blocked.message.lower()
+    assert len(FakePyArlo.instances) == 1
+
+
+def test_login_backoff_blocks_immediate_retry(adapter: ArloAdapter, monkeypatch) -> None:
+    monkeypatch.setattr(arlo_mod, "LOGIN_BACKOFF_S", 8)
+    started = asyncio.run(adapter.connect({"username": "friend@example.com", "password": "friend-pass"}))
+    assert started.needs_2fa
+    failed = asyncio.run(adapter.submit_2fa("000000"))
+    assert failed.ok is False
+    blocked = asyncio.run(adapter.connect({"username": "friend@example.com", "password": "friend-pass"}))
+    assert blocked.ok is False
+    assert "wait" in blocked.message.lower()
+    assert len(FakePyArlo.instances) == 1
+
+
+def test_2fa_timeout_does_not_lock_password(adapter: ArloAdapter, monkeypatch) -> None:
+    monkeypatch.setattr(arlo_mod, "TFA_WAIT_S", 1.0)
+    started = asyncio.run(adapter.connect({"username": "friend@example.com", "password": "friend-pass"}))
+    assert started.needs_2fa
+    deadline = time.monotonic() + 3
+    while time.monotonic() < deadline and not adapter._login_done.is_set():
+        time.sleep(0.05)
+    assert adapter._login_done.is_set()
+    timed = asyncio.run(adapter.submit_2fa("123456"))
+    assert timed.ok is False
+    assert timed.needs_2fa is False
+    assert "timed out" in timed.message.lower() or "expired" in timed.message.lower() or "ended" in timed.message.lower()
+    assert adapter._password_rejected is False
+    retry = asyncio.run(adapter.connect({"username": "friend@example.com", "password": "friend-pass"}))
+    assert retry.needs_2fa, retry.message
+
+
+def test_empty_2fa_code_keeps_challenge(adapter: ArloAdapter) -> None:
+    started = asyncio.run(adapter.connect({"username": "friend@example.com", "password": "friend-pass"}))
+    assert started.needs_2fa
+    empty = asyncio.run(adapter.submit_2fa("   "))
+    assert empty.ok is False
+    assert empty.needs_2fa is True
+    finished = asyncio.run(adapter.submit_2fa("123456"))
+    assert finished.ok, finished.message
+
+
+def test_secret_redaction_and_password_vs_2fa_classification() -> None:
+    redacted = arlo_mod._redact("login failed password=super-secret token=abc")
+    assert "super-secret" not in redacted
+    assert "omitted" in redacted.lower()
+    assert arlo_mod._looks_like_password_failure("invalid password")
+    assert not arlo_mod._looks_like_password_failure("invalid 2FA verification code")
+    assert arlo_mod._looks_like_2fa_failure("two-factor code expired")
+
+
+def test_dependency_message_mentions_mac_installer(monkeypatch) -> None:
+    monkeypatch.setattr(arlo_mod, "PYAARLO_FACTORY", None)
+    monkeypatch.setattr(arlo_mod, "PYAARLO_AVAILABLE", False)
+    message = ArloAdapter().dependency_message()
+    assert "pyaarlo==0.8.0.27" in message
+    assert "install-arlo-mac.sh" in message
+    assert "cryptography==48.0.1" in message
+
+
+def test_sms_tfa_type_is_passed_through() -> None:
+    kwargs = ArloAdapter()._login_kwargs("a", "b", arlo_mod.InteractiveTfa(), {"tfa_type": "sms"})
+    assert kwargs["tfa_type"] == "sms"
