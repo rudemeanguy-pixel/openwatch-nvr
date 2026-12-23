@@ -27,7 +27,7 @@ PYAARLO_FACTORY: Callable[..., Any] | None = None
 FRIEND_ACCOUNT_TIP = (
     "Create a free secondary Arlo account and invite it as a Friend from the official Arlo app. "
     "Sign OpenWatch in with that Friend account so the owner stays logged in on their phone. "
-    "Use email 2FA. Do not use the owner's primary Arlo login if you can avoid it."
+    "Use email or SMS 2FA. Do not use the owner's primary Arlo login if you can avoid it."
 )
 
 # pyaarlo 0.8.0.27 constant MODEL_PRO_6
@@ -42,14 +42,38 @@ KNOWN_MODELS = {
 BATTERY_STREAM_LIMIT_S = 30
 WIRED_STREAM_LIMIT_S = 120
 LOGIN_BACKOFF_S = 8
+TFA_WAIT_S = 180
+MAC_INSTALL_HINT = (
+    "On macOS, including Catalina, run ./scripts/install-arlo-mac.sh "
+    "or: .venv/bin/python -m pip install --only-binary=cryptography,curl_cffi,pycryptodome "
+    '"pyaarlo==0.8.0.27" "cryptography==48.0.1"'
+)
 
 
 def _redact(text: str) -> str:
     lowered = text.lower()
-    for needle in ("password", "token", "otp", "secret"):
+    for needle in ("password", "token", "otp", "secret", "passwd", "authorization"):
         if needle in lowered:
             return "Arlo returned an error. Details were omitted because they may contain secrets."
     return text[:240]
+
+
+def _looks_like_2fa_failure(text: str) -> bool:
+    lowered = text.lower()
+    return any(
+        needle in lowered
+        for needle in ("2fa", "two-factor", "two factor", "tfa", "otp", "verification code", "one-time")
+    )
+
+
+def _looks_like_password_failure(text: str) -> bool:
+    if _looks_like_2fa_failure(text):
+        return False
+    lowered = text.lower()
+    return any(
+        needle in lowered
+        for needle in ("password", "unauthor", "authentication failed", "invalid credentials", "login failed")
+    )
 
 
 class InteractiveTfa:
@@ -61,6 +85,7 @@ class InteractiveTfa:
         self._waiting = threading.Event()
         self._ready = threading.Event()
         self._stopped = False
+        self._timed_out = False
 
     def start(self) -> bool:
         self._stopped = False
@@ -69,7 +94,8 @@ class InteractiveTfa:
     def get(self) -> str | None:
         self._waiting.set()
         # Wait until the UI submits a code or the attempt is cancelled.
-        if not self._ready.wait(timeout=180):
+        if not self._ready.wait(timeout=TFA_WAIT_S):
+            self._timed_out = True
             return None
         if self._stopped:
             return None
@@ -85,7 +111,15 @@ class InteractiveTfa:
 
     @property
     def waiting_for_code(self) -> bool:
-        return self._waiting.is_set() and not self._ready.is_set()
+        return self._waiting.is_set() and not self._ready.is_set() and not self._timed_out
+
+    @property
+    def challenged(self) -> bool:
+        return self._waiting.is_set()
+
+    @property
+    def timed_out(self) -> bool:
+        return self._timed_out
 
 
 class ArloAdapter(CameraAdapter):
@@ -114,7 +148,8 @@ class ArloAdapter(CameraAdapter):
             return "pyaarlo 0.8.0.27 is installed. Real cameras still need a Friend-account sign-in."
         return (
             "The pyaarlo package is not installed. On the recorder run: "
-            "pip install pyaarlo==0.8.0.27. Demo cameras still work without it."
+            "pip install pyaarlo==0.8.0.27. "
+            f"{MAC_INSTALL_HINT}. Demo cameras still work without it."
         )
 
     def _factory(self) -> Callable[..., Any]:
@@ -185,26 +220,57 @@ class ArloAdapter(CameraAdapter):
             kwargs["tfa_password"] = credentials.get("imap_password") or ""
         return kwargs
 
+    def _challenge_started(self, kwargs: dict[str, Any]) -> bool:
+        tfa = kwargs.get("tfa_source")
+        return isinstance(tfa, InteractiveTfa) and tfa.challenged
+
+    def _mark_login_failure(self, message: str, *, password_rejected: bool) -> None:
+        self._password_rejected = password_rejected
+        self._login_error = message
+        self._arlo = None
+
     def _run_login(self, kwargs: dict[str, Any]) -> None:
         try:
             arlo = self._factory()(**kwargs)
+            challenged = self._challenge_started(kwargs)
+            tfa = kwargs.get("tfa_source")
+            timed_out = isinstance(tfa, InteractiveTfa) and tfa.timed_out
             if arlo is None or not getattr(arlo, "is_connected", False):
-                self._password_rejected = True
-                self._login_error = "Arlo rejected the password or the saved session expired. OpenWatch will not retry automatically."
-                self._arlo = None
+                if timed_out:
+                    self._mark_login_failure(
+                        "Arlo 2FA timed out before a code was entered. Start Friend-account sign-in again to get a new code.",
+                        password_rejected=False,
+                    )
+                elif challenged:
+                    self._mark_login_failure(
+                        "Arlo rejected the 2FA code or the code expired. Start Friend-account sign-in again to get a new code.",
+                        password_rejected=False,
+                    )
+                else:
+                    self._mark_login_failure(
+                        "Arlo rejected the password or the saved session expired. OpenWatch will not retry automatically.",
+                        password_rejected=True,
+                    )
             else:
                 self._arlo = arlo
                 self._login_error = None
                 self._password_rejected = False
         except Exception as exc:  # noqa: BLE001
-            message = _redact(str(exc))
-            lowered = str(exc).lower()
-            if "password" in lowered or "invalid" in lowered or "unauthor" in lowered:
-                self._password_rejected = True
-                self._login_error = "Arlo rejected the password. OpenWatch will not retry automatically."
+            raw = str(exc)
+            message = _redact(raw)
+            challenged = self._challenge_started(kwargs)
+            if challenged or _looks_like_2fa_failure(raw):
+                self._mark_login_failure(
+                    f"Arlo 2FA failed: {message} Start Friend-account sign-in again to get a new code.",
+                    password_rejected=False,
+                )
+            elif _looks_like_password_failure(raw):
+                self._mark_login_failure(
+                    "Arlo rejected the password. OpenWatch will not retry automatically.",
+                    password_rejected=True,
+                )
             else:
-                self._login_error = f"Arlo sign-in failed: {message}"
-            self._arlo = None
+                self._mark_login_failure(f"Arlo sign-in failed: {message}", password_rejected=False)
             _LOGGER.warning("Arlo login failed")
         finally:
             self._login_done.set()
@@ -219,11 +285,18 @@ class ArloAdapter(CameraAdapter):
 
         now = time.monotonic()
         if self._password_rejected:
-            return ConnectResult(
-                ok=False,
-                message="Arlo rejected the password. Wait, then try again yourself. OpenWatch will not retry automatically.",
-                extra={"tip": FRIEND_ACCOUNT_TIP},
-            )
+            if self._last_login_attempt and now - self._last_login_attempt < LOGIN_BACKOFF_S:
+                wait = int(LOGIN_BACKOFF_S - (now - self._last_login_attempt)) + 1
+                return ConnectResult(
+                    ok=False,
+                    message=(
+                        "Arlo rejected the password. OpenWatch will not retry automatically. "
+                        f"Wait {wait}s, then try again yourself with the Friend account."
+                    ),
+                    extra={"tip": FRIEND_ACCOUNT_TIP},
+                )
+            # A later explicit sign-in from the Cameras page is allowed after backoff.
+            self._password_rejected = False
         if self._login_thread and self._login_thread.is_alive():
             if self._pending_tfa and self._pending_tfa.waiting_for_code:
                 return ConnectResult(
@@ -259,7 +332,14 @@ class ArloAdapter(CameraAdapter):
                 break
             await asyncio.sleep(0.1)
 
+        if self._login_thread and self._login_thread.is_alive() and not self._login_done.is_set():
+            return ConnectResult(
+                ok=False,
+                message="Arlo sign-in is still in progress. Wait for the 2FA prompt or the result; do not start another login.",
+                extra={"tip": FRIEND_ACCOUNT_TIP},
+            )
         if self._login_error or self._arlo is None:
+            self._pending_tfa = None
             return ConnectResult(ok=False, message=self._login_error or "Arlo sign-in failed.", extra={"tip": FRIEND_ACCOUNT_TIP})
 
         self._pending_tfa = None
@@ -270,6 +350,23 @@ class ArloAdapter(CameraAdapter):
         tfa = self._pending_tfa
         if tfa is None or self._login_thread is None:
             return ConnectResult(ok=False, message="No Arlo 2FA challenge is pending. Start sign-in first.")
+        if self._login_done.is_set() and (self._arlo is None or not getattr(self._arlo, "is_connected", False)):
+            self._pending_tfa = None
+            return ConnectResult(
+                ok=False,
+                needs_2fa=False,
+                message=self._login_error
+                or "This Arlo 2FA challenge already ended. Start Friend-account sign-in again to get a new code.",
+                extra={"tip": FRIEND_ACCOUNT_TIP},
+            )
+        if tfa.timed_out or (self._login_thread and not self._login_thread.is_alive() and not tfa.waiting_for_code and self._arlo is None):
+            self._pending_tfa = None
+            return ConnectResult(
+                ok=False,
+                needs_2fa=False,
+                message="The Arlo 2FA wait expired. Start Friend-account sign-in again to get a new code.",
+                extra={"tip": FRIEND_ACCOUNT_TIP},
+            )
         if not code.strip():
             return ConnectResult(ok=False, needs_2fa=True, message="Enter the 2FA code Arlo sent.")
         tfa.submit(code)
@@ -283,7 +380,7 @@ class ArloAdapter(CameraAdapter):
             return ConnectResult(
                 ok=False,
                 needs_2fa=False,
-                message=self._login_error or "Arlo rejected the 2FA code or the code expired. Start sign-in again only after this attempt ends.",
+                message=self._login_error or "Arlo rejected the 2FA code or the code expired. Start Friend-account sign-in again to get a new code.",
                 extra={"tip": FRIEND_ACCOUNT_TIP},
             )
         self._pending_tfa = None

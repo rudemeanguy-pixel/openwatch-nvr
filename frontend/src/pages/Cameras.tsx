@@ -35,14 +35,21 @@ export function Cameras() {
   const submitArlo = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     const form = new FormData(event.currentTarget)
-    const result = await api.arloConnect({
-      username: form.get('username'),
-      password: form.get('password'),
-      tfa_type: form.get('tfa_type') || 'email',
-    })
-    setMessage(String(result.message || ''))
-    if (result.needs_2fa) setNeeds2fa('arlo')
-    else await load()
+    try {
+      const result = await api.arloConnect({
+        username: form.get('username'),
+        password: form.get('password'),
+        tfa_type: form.get('tfa_type') || 'email',
+      })
+      setMessage(String(result.message || ''))
+      if (result.needs_2fa) setNeeds2fa('arlo')
+      else {
+        setNeeds2fa(null)
+        if (result.ok) await load()
+      }
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : 'Arlo sign-in failed')
+    }
   }
 
   const submitRing = async (event: FormEvent<HTMLFormElement>) => {
@@ -78,11 +85,17 @@ export function Cameras() {
   const submit2fa = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     const code = String(new FormData(event.currentTarget).get('code') || '')
-    const result = needs2fa === 'arlo' ? await api.arlo2fa(code) : await api.ring2fa(code)
-    setMessage(String(result.message || ''))
-    if (result.ok) {
-      setNeeds2fa(null)
-      await load()
+    try {
+      const result = needs2fa === 'arlo' ? await api.arlo2fa(code) : await api.ring2fa(code)
+      setMessage(String(result.message || ''))
+      if (result.ok) {
+        setNeeds2fa(null)
+        await load()
+      } else if (!result.needs_2fa) {
+        setNeeds2fa(null)
+      }
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : '2FA submission failed')
     }
   }
 
@@ -127,8 +140,9 @@ export function Cameras() {
               <ol className="list-decimal space-y-1 pl-5 text-sm text-[#8b97a6]">
                 <li>Create a second free Arlo account. Do not use the owner’s primary login.</li>
                 <li>In the official Arlo app, invite that account as a Friend and grant camera access.</li>
-                <li>Turn on 2FA for the Friend account. OpenWatch will ask for the code here.</li>
+                <li>Turn on email or SMS 2FA for the Friend account. OpenWatch will ask for that code here.</li>
                 <li>Enter the Friend account below. After the code is accepted, OpenWatch finishes the same sign-in.</li>
+                <li>If the password is rejected, wait and try again yourself. If 2FA fails or times out, start a new sign-in to get a new code.</li>
               </ol>
               <p className="text-sm text-[#8b97a6]">{settings?.bridges.arlo.tip}</p>
               <p className="text-xs text-[#e0a100]">{settings?.bridges.arlo.dependency_message}</p>

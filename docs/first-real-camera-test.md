@@ -18,6 +18,31 @@ This is for a non-expert. OpenWatch does **not** need an Arlo account or subscri
 
 Do **not** factory-reset the Arlo camera for the first try.
 
+## Optional Arlo Friend-account login
+
+This path uses the unofficial `pyaarlo` library. It has **not** been verified with a real Pro 6 (`VMC4070`) or Essential Pan Tilt (`VMC3083`) in this repository. Do not use the owner’s primary Arlo login if you can avoid it.
+
+1. Create a free secondary Arlo account and invite it as a **Friend** from the official Arlo app. Grant camera access.
+2. Turn on **email or SMS 2FA** for that Friend account.
+3. Start OpenWatch once with `./scripts/start-mac.sh` so `.venv` exists, then install the Catalina-safe bridge:
+
+   ```bash
+   ./scripts/install-arlo-mac.sh
+   ```
+
+   One-line copy-paste equivalent:
+
+   ```bash
+   .venv/bin/python -m pip install --only-binary=cryptography,curl_cffi,pycryptodome "pyaarlo==0.8.0.27" "cryptography==48.0.1"
+   ```
+
+   Older Intel Macs on macOS 10.15 Catalina often cannot compile `cryptography`, `curl_cffi`, or `pycryptodome`. The helper asks pip for prebuilt wheels and keeps `cryptography==48.0.1`, which still satisfies `requirements.txt` (`cryptography>=43.0.0`).
+4. Restart OpenWatch, sign in as admin, and open **Cameras → Arlo login**.
+5. Enter the Friend account, choose email or SMS, and type the 2FA code OpenWatch asks for. Finish that same sign-in; do not start a second login while the code prompt is open.
+6. If Arlo rejects the password, wait and try again yourself. If the 2FA code fails or times out, start a new Friend-account sign-in to get a new code.
+
+`VMC4070` is listed by pyaarlo 0.8.0.27. `VMC3083` is not listed, and pan/tilt is not available through that library.
+
 ## If you later try Arlo direct
 
 This step can take the camera off the Arlo app.

@@ -793,7 +793,13 @@ async def arlo_2fa(
     result = await runtime.adapter_for("arlo").submit_2fa(payload.code)
     runtime.bridge_status["arlo"] = {"connected": result.ok, "message": result.message, "needs_2fa": result.needs_2fa}
     cameras = _import_discovered(db, "arlo", result.devices) if result.ok else []
-    return {"ok": result.ok, "needs_2fa": result.needs_2fa, "message": result.message, "cameras": cameras}
+    return {
+        "ok": result.ok,
+        "needs_2fa": result.needs_2fa,
+        "message": result.message,
+        "cameras": cameras,
+        "tip": FRIEND_ACCOUNT_TIP,
+    }
 
 
 @app.post("/api/bridges/ring/connect")

@@ -41,7 +41,15 @@ def test_arlo_and_ring_bridges_report_optional_deps(admin_client: TestClient) ->
     )
     assert arlo.status_code == 200
     # Without pyaarlo this is a clean failure, never a crash.
-    assert "message" in arlo.json()
+    body = arlo.json()
+    assert "message" in body
+    assert "not-a-real-password" not in str(body)
+    if not body.get("dependency_available", True):
+        assert "install-arlo-mac.sh" in body["message"] or "pyaarlo" in body["message"].lower()
+    pending = admin_client.post("/api/bridges/arlo/2fa", json={"code": "123456"})
+    assert pending.status_code == 200
+    assert pending.json()["ok"] is False
+    assert "tip" in pending.json()
     ring = admin_client.post(
         "/api/bridges/ring/connect",
         json={"username": "friend@example.com", "password": "not-a-real-password"},
