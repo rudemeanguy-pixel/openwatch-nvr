@@ -1,0 +1,52 @@
+name: Publish release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release version, for example 1.1.0
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Build web and Android artifacts
+        env:
+          OPENWATCH_ANDROID_KEYSTORE_BASE64: ${{ secrets.OPENWATCH_ANDROID_KEYSTORE_BASE64 }}
+          OPENWATCH_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.OPENWATCH_ANDROID_KEYSTORE_PASSWORD }}
+          OPENWATCH_ANDROID_KEY_ALIAS: ${{ secrets.OPENWATCH_ANDROID_KEY_ALIAS }}
+          OPENWATCH_ANDROID_KEY_PASSWORD: ${{ secrets.OPENWATCH_ANDROID_KEY_PASSWORD }}
+        run: |
+          cd frontend
+          npm ci
+          npm run build:static
+          cd ..
+          bash scripts/build-android.sh "${{ inputs.version }}"
+          cd frontend/dist-static
+          zip -r "../../openwatch-web-${{ inputs.version }}.zip" .
+      - name: Create GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ inputs.version }}
+          name: OpenWatch ${{ inputs.version }}
+          files: |
+            openwatch-web-${{ inputs.version }}.zip
+            dist/openwatch-${{ inputs.version }}.apk
+          fail_on_unmatched_files: true
+          generate_release_notes: true

@@ -1,0 +1,44 @@
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Node
+frontend/node_modules/
+frontend/dist/
+frontend/dist-static/
+frontend/.vite/
+
+# Runtime data (recordings, DB, secrets)
+data/
+*.db
+*.sqlite
+.env
+.env.local
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.log
+
+# Android / Capacitor build output and local signing material
+frontend/android/.gradle/
+frontend/android/app/build/
+frontend/android/build/
+frontend/android/local.properties
+frontend/android/app/src/main/assets/public/
+frontend/android/app/src/main/assets/capacitor.config.json
+*.keystore
+*.jks
+dist/
+
+# Optional model weights downloaded at runtime
+*.pt
+*.onnx
+models/

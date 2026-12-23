@@ -1,0 +1,26 @@
+services:
+  openwatch:
+    build: .
+    container_name: openwatch-nvr
+    restart: unless-stopped
+    ports:
+      - "8787:8787"
+    volumes:
+      - ./data:/data
+    environment:
+      OPENWATCH_DATA_DIR: /data
+      OPENWATCH_DEMO: "1"
+      OPENWATCH_PORT: "8787"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8787/api/health')"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    profiles: ["tunnel"]
+    restart: unless-stopped
+    command: tunnel --no-autoupdate --url http://openwatch:8787
+    depends_on:
+      - openwatch

@@ -1,0 +1,8 @@
+# Optional camera bridges and local AI. The app runs without these.
+# Arlo (Friend account + 2FA recommended)
+pyaarlo==0.8.0.27
+# Ring
+ring-doorbell>=0.9.0
+# Local YOLOv8n object detection (CPU). Falls back to OpenCV/Pillow if missing.
+ultralytics>=8.3.0
+onnxruntime>=1.19.0

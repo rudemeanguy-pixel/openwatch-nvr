@@ -1,0 +1,2 @@
+# Pinned Arlo bridge. Unofficial library; not verified against real cameras in this repo.
+pyaarlo==0.8.0.27
