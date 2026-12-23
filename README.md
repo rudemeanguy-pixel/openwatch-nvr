@@ -124,6 +124,8 @@ If `pyaarlo` is not installed, the rest of OpenWatch still runs. The Arlo wizard
 
 Ring support is a pluggable adapter that uses the unofficial [`ring-doorbell`](https://github.com/python-ring-doorbell/python-ring-doorbell) library. Ring support has **not** been verified with real cameras in this repository.
 
+**Looking for a tester:** If you have a Ring camera and want to try this out, please [open an issue](https://github.com/rudemeanguy-pixel/openwatch-nvr/issues/new) with your model and what worked (or broke) — that's the main missing piece before marking Ring verified.
+
 ```bash
 .venv/bin/pip install ring-doorbell
 ```
